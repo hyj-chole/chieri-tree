@@ -4738,28 +4738,46 @@
           clearTimeout(state.concertTimer);
           state.concertTimer = null;
         }
-        if (state.autoConcert) {
-          let bar = 0;
-          const step = () => {
-            if (!state.autoConcert) return;
-            const ms = SoundEngine.playBgmBar(bar);
-            bar = (bar + 1) % MUSIC_BARS.length;
-            const pick = mochiItems[Math.floor(Math.random() * mochiItems.length)];
-            if (pick) {
-              pick.squishVel -= 2.8;
-              pick.velZ += 2.0;
-            }
-            state.concertTimer = setTimeout(step, ms);
-          };
-          step();
+        const track = document.getElementById('bgmTrack');
+        if (track) {
+          if (state.autoConcert) {
+            track.volume = 0;
+            track.play().catch(() => {});
+            let v = 0;
+            const fadeIn = setInterval(() => {
+              v = Math.min(0.6, v + 0.05);
+              track.volume = v;
+              if (v >= 0.6) clearInterval(fadeIn);
+            }, 60);
+          } else {
+            track.pause();
+          }
         }
         pulseAura();
       });
 
+      // First gesture anywhere starts the music (browsers block autoplay until then).
+      (function () {
+        const kick = (ev) => {
+          document.removeEventListener('pointerdown', kick);
+          document.removeEventListener('keydown', kick);
+          const t = ev && ev.target;
+          if (t && t.closest && t.closest('#autoConcertBtn')) return;
+          if (!state.autoConcert) autoConcertBtn.click();
+        };
+        document.addEventListener('pointerdown', kick);
+        document.addEventListener('keydown', kick);
+      })();
+
       document.getElementById('soundToggle').addEventListener('click', (e) => {
         e.stopPropagation();
         wakeUI();
-        SoundEngine.toggle();
+        const on = SoundEngine.toggle();
+        const track = document.getElementById('bgmTrack');
+        if (track) {
+          if (!on) track.pause();
+          else if (state.autoConcert) track.play().catch(() => {});
+        }
         pulseAura();
       });
 
@@ -6040,5 +6058,6 @@
       setTimeout(pulseAura, 350);
     })();
   </script>
+  <audio id="bgmTrack" loop preload="auto" src="media/bgm-wish-upon-a-star.mp3"></audio>
 </body>
 </html>
