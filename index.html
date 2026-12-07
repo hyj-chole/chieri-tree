@@ -2048,8 +2048,38 @@
       // =========================================================================
       // 2. Synthesized Mochi Foley + Celesta Audio Engine
       // =========================================================================
-      const PENTATONIC_HZ = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66];
-      const CAROL_MELODY = [4, 4, 4, 4, 4, 4, 4, 6, 0, 2, 4, 5, 5, 5, 5, 4, 4, 4, 2, 2, 4, 2, 6];
+      const PENTATONIC_HZ = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25, 587.33, 659.25, 698.46, 783.99, 880.00, 987.77, 1046.50];
+      const MUSIC_BPM = 88;
+      const MUSIC_BEAT = 60 / MUSIC_BPM;
+      // F major, F3 -> F5. The house BGM: an original 16-bar cafe waltz in 3/4.
+      const MUSIC_MELODY = [174.61, 196.00, 220.00, 233.08, 261.63, 293.66, 329.63, 349.23,
+                            392.00, 440.00, 466.16, 523.25, 587.33, 659.25, 698.46];
+      // one bar per line, each bar = 3 beats: [scale index, beats]
+      const MUSIC_BARS = [
+        [[7, 1], [9, 1], [11, 1]],
+        [[10, 2], [9, 1]],
+        [[8, 1], [9, 1], [10, 1]],
+        [[9, 3]],
+        [[7, 1], [9, 1], [11, 1]],
+        [[12, 2], [11, 1]],
+        [[10, 1], [9, 1], [8, 1]],
+        [[7, 3]],
+        [[11, 1], [12, 1], [14, 1]],
+        [[13, 2], [12, 1]],
+        [[11, 1], [10, 1], [9, 1]],
+        [[8, 3]],
+        [[9, 1], [8, 1], [7, 1]],
+        [[6, 2], [7, 1]],
+        [[8, 1], [9, 1], [10, 1]],
+        [[7, 3]]
+      ];
+      const MUSIC_CHORDS = [
+        [0, 2, 4, 7], [3, 5, 7, 10], [4, 6, 8, 11], [0, 2, 4, 7],
+        [5, 7, 9, 12], [3, 5, 7, 10], [4, 6, 8, 11], [0, 2, 4, 7],
+        [0, 2, 4, 7], [3, 5, 7, 10], [4, 6, 8, 11], [0, 2, 4, 7],
+        [5, 7, 9, 12], [3, 5, 7, 10], [4, 6, 8, 11], [0, 2, 4, 7]
+      ];
+      const MUSIC_BASS = [0, 3, 4, 0, 5, 3, 4, 0, 0, 3, 4, 0, 5, 3, 4, 0];
 
       const SoundEngine = (() => {
         let ctx = null;
@@ -2086,6 +2116,80 @@
           syncIcon();
           if (enabled) playFoley('reveal');
           return enabled;
+        }
+
+        // Music-box voice: a bright metal tine = fundamental plus fast-decaying inharmonic
+        // partials, summed through a soft lowpass. Long tail on the fundamental, glassy click on top.
+        function playNote(freq, when, gainScale = 1) {
+          const ac = ensureCtx();
+          if (!ac) return;
+          const out = ac.createGain();
+          out.gain.value = 1;
+          const lp = ac.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(5200, when);
+          lp.Q.value = 0.5;
+          out.connect(lp).connect(ac.destination);
+          const partials = [
+            { ratio: 1.000, amp: 0.058, decay: 1.45 },
+            { ratio: 2.000, amp: 0.020, decay: 0.52 },
+            { ratio: 3.010, amp: 0.009, decay: 0.30 },
+            { ratio: 4.180, amp: 0.004, decay: 0.17 }
+          ];
+          partials.forEach((p) => {
+            const osc = ac.createOscillator();
+            const g = ac.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq * p.ratio, when);
+            g.gain.setValueAtTime(0.0001, when);
+            g.gain.exponentialRampToValueAtTime(p.amp * gainScale, when + 0.006);
+            g.gain.exponentialRampToValueAtTime(0.0001, when + p.decay);
+            osc.connect(g).connect(out);
+            osc.start(when);
+            osc.stop(when + p.decay + 0.05);
+          });
+        }
+
+        // Soft sustained pad, one chord at a time.
+        function playPad(freqs, when, dur) {
+          const ac = ensureCtx();
+          if (!ac) return;
+          const bus = ac.createGain();
+          bus.gain.setValueAtTime(0.0001, when);
+          bus.gain.exponentialRampToValueAtTime(1, when + 0.42);
+          bus.gain.setValueAtTime(1, when + dur);
+          bus.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.85);
+          const lp = ac.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(2400, when);
+          lp.Q.value = 0.3;
+          bus.connect(lp).connect(ac.destination);
+          freqs.forEach((f) => {
+            const osc = ac.createOscillator();
+            const g = ac.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(f, when);
+            g.gain.value = 0.0105;
+            osc.connect(g).connect(bus);
+            osc.start(when);
+            osc.stop(when + dur + 0.95);
+          });
+        }
+
+        // Rounded upright-bass thump on the downbeat.
+        function playBass(freq, when) {
+          const ac = ensureCtx();
+          if (!ac) return;
+          const osc = ac.createOscillator();
+          const g = ac.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, when);
+          g.gain.setValueAtTime(0.0001, when);
+          g.gain.exponentialRampToValueAtTime(0.082, when + 0.018);
+          g.gain.exponentialRampToValueAtTime(0.0001, when + 1.85);
+          osc.connect(g).connect(ac.destination);
+          osc.start(when);
+          osc.stop(when + 1.95);
         }
 
         function playFoley(kind, pitchNorm = 0.5) {
@@ -2144,23 +2248,7 @@
               osc.stop(now + 0.28);
             } else if (kind === 'celesta') {
               const idx = clamp(Math.floor(pitchNorm * PENTATONIC_HZ.length), 0, PENTATONIC_HZ.length - 1);
-              const freq = PENTATONIC_HZ[idx];
-              const osc = ac.createOscillator();
-              const overtone = ac.createOscillator();
-              const gain = ac.createGain();
-              osc.type = 'sine';
-              overtone.type = 'triangle';
-              osc.frequency.setValueAtTime(freq, now);
-              overtone.frequency.setValueAtTime(freq * 2, now);
-              gain.gain.setValueAtTime(0.052, now);
-              gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.60);
-              osc.connect(gain);
-              overtone.connect(gain);
-              gain.connect(ac.destination);
-              osc.start(now);
-              overtone.start(now);
-              osc.stop(now + 0.62);
-              overtone.stop(now + 0.62);
+              playNote(PENTATONIC_HZ[idx], now, 1);
             } else if (kind === 'reveal') {
               [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => {
                 const osc = ac.createOscillator();
@@ -2177,13 +2265,25 @@
           } catch (_) {}
         }
 
-        function playCarolStep() {
-          const noteIdx = CAROL_MELODY[carolCursor % CAROL_MELODY.length];
-          carolCursor += 1;
-          playFoley('celesta', noteIdx / PENTATONIC_HZ.length);
+        // Schedules one bar (melody + chord + bass); returns ms until the next bar.
+        function playBgmBar(bar) {
+          const ac = ensureCtx();
+          const ms = MUSIC_BEAT * 3 * 1000;
+          if (!ac || !enabled) return ms;
+          const t0 = ac.currentTime + 0.06;
+          const notes = MUSIC_BARS[bar % MUSIC_BARS.length];
+          let beat = 0;
+          notes.forEach(([idx, beats]) => {
+            playNote(MUSIC_MELODY[idx], t0 + beat * MUSIC_BEAT, 1);
+            beat += beats;
+          });
+          const chord = MUSIC_CHORDS[bar % MUSIC_CHORDS.length].map((i) => MUSIC_MELODY[i]);
+          playPad(chord, t0, MUSIC_BEAT * 3 * 0.94);
+          playBass(MUSIC_MELODY[MUSIC_BASS[bar % MUSIC_BASS.length]] * 0.5, t0);
+          return ms;
         }
 
-        return { unlockAndEnable, toggle, playFoley, playCarolStep };
+        return { unlockAndEnable, toggle, playFoley, playBgmBar };
       })();
 
       // =========================================================================
@@ -4635,20 +4735,23 @@
         state.autoConcert = !state.autoConcert;
         autoConcertBtn.classList.toggle('active', state.autoConcert);
         if (state.concertTimer) {
-          clearInterval(state.concertTimer);
+          clearTimeout(state.concertTimer);
           state.concertTimer = null;
         }
         if (state.autoConcert) {
-          SoundEngine.playCarolStep();
-          state.concertTimer = setInterval(() => {
+          let bar = 0;
+          const step = () => {
             if (!state.autoConcert) return;
-            SoundEngine.playCarolStep();
+            const ms = SoundEngine.playBgmBar(bar);
+            bar = (bar + 1) % MUSIC_BARS.length;
             const pick = mochiItems[Math.floor(Math.random() * mochiItems.length)];
             if (pick) {
               pick.squishVel -= 2.8;
               pick.velZ += 2.0;
             }
-          }, 390);
+            state.concertTimer = setTimeout(step, ms);
+          };
+          step();
         }
         pulseAura();
       });
